@@ -53,11 +53,50 @@ import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+object ChessProgressLogic {
+    fun mergeReloadedProgress(
+        inMemory: ChessProgress?,
+        fromDb: ChessProgress,
+    ): ChessProgress {
+        if (inMemory == null || inMemory.dateIso != fromDb.dateIso) return fromDb
+        return ChessProgress(
+            dateIso = fromDb.dateIso,
+            currentMoveIndex = maxOf(inMemory.currentMoveIndex, fromDb.currentMoveIndex),
+            mistakes = maxOf(inMemory.mistakes, fromDb.mistakes),
+            hintsUsed = maxOf(inMemory.hintsUsed, fromDb.hintsUsed),
+            completed = inMemory.completed || fromDb.completed,
+        )
+    }
+
+    fun recordMistake(current: ChessProgress, puzzleDateIso: String): ChessProgress =
+        current.copy(
+            dateIso = puzzleDateIso,
+            mistakes = current.mistakes + 1,
+        )
+
+    fun resetForBoard(current: ChessProgress, puzzleDateIso: String): ChessProgress =
+        if (current.completed) {
+            ChessProgress(dateIso = puzzleDateIso)
+        } else {
+            current.copy(
+                dateIso = puzzleDateIso,
+                currentMoveIndex = 0,
+                completed = false,
+            )
+        }
+
+    fun formatMisses(mistakes: Int): String = if (mistakes == 1) "1 miss" else "$mistakes misses"
+    fun formatHints(hints: Int): String = if (hints == 1) "1 hint" else "$hints hints"
+}
 
 enum class ChessFeedbackKind {
     INFO,
@@ -100,12 +139,60 @@ class ChessViewModel(
     private val _ui = MutableStateFlow(ChessUiState())
     val ui: StateFlow<ChessUiState> = _ui.asStateFlow()
 
+    private val saveMutex = Mutex()
+    private var opponentReplyJob: Job? = null
+
+    private fun enqueueSave(progress: ChessProgress) {
+        viewModelScope.launch {
+            saveMutex.withLock {
+                repository.saveChessProgress(progress)
+            }
+        }
+    }
+
+    fun flushAndRun(onFlushed: () -> Unit) {
+        viewModelScope.launch {
+            saveMutex.withLock {
+                val cur = _ui.value
+                val p = cur.puzzle
+                if (p != null && cur.progress.dateIso == p.dateIso) {
+                    repository.saveChessProgress(cur.progress)
+                }
+            }
+            onFlushed()
+        }
+    }
+
     override fun onScreenShow(screen: SimpleLightScreen<Unit>) {
         super.onScreenShow(screen)
         viewModelScope.launch {
             val today = OfflinePuzzleBank.todayLocalIso()
+            val existing = _ui.value
+            if (!existing.isLoading && existing.puzzle?.dateIso == today) {
+                val dbProg = saveMutex.withLock { repository.getChessProgress(today) }
+                val merged = ChessProgressLogic.mergeReloadedProgress(existing.progress, dbProg)
+                if (merged != existing.progress) {
+                    val pos = ChessEngine.positionAfterMoves(
+                        existing.puzzle.fen,
+                        existing.puzzle.solutionSan,
+                        merged.currentMoveIndex,
+                    )
+                    _ui.value = existing.copy(
+                        progress = merged,
+                        position = pos,
+                        feedback = if (merged.completed) solvedBannerText(merged) else existing.feedback,
+                        feedbackKind = if (merged.completed) ChessFeedbackKind.SOLVED else existing.feedbackKind,
+                    )
+                }
+                return@launch
+            }
+
             val puzzle = repository.getTodayChess(today)
-            val progress = repository.getChessProgress(today)
+            val dbProgress = saveMutex.withLock { repository.getChessProgress(today) }
+            val progress = ChessProgressLogic.mergeReloadedProgress(
+                inMemory = _ui.value.progress.takeIf { _ui.value.puzzle?.dateIso == today },
+                fromDb = dbProgress,
+            )
             val startPos = ChessEngine.parseFen(puzzle.fen)
             val currentPos = ChessEngine.positionAfterMoves(
                 puzzle.fen,
@@ -233,7 +320,7 @@ class ChessViewModel(
             },
             feedbackKind = ChessFeedbackKind.HINT,
         )
-        viewModelScope.launch { repository.saveChessProgress(nextProg) }
+        enqueueSave(nextProg)
     }
 
     /** Executes the next expected move automatically (counts as a hint) when the player is stuck. */
@@ -245,7 +332,10 @@ class ChessViewModel(
         val expectedSan = puzzle.solutionSan.getOrNull(state.progress.currentMoveIndex) ?: return
         val expectedMove = ChessEngine.parseSanMove(pos, expectedSan) ?: return
 
-        val nextProg = state.progress.copy(hintsUsed = state.progress.hintsUsed + 1)
+        val nextProg = state.progress.copy(
+            dateIso = puzzle.dateIso,
+            hintsUsed = state.progress.hintsUsed + 1,
+        )
         _ui.value = state.copy(
             progress = nextProg,
             pendingPromotionFrom = null,
@@ -258,8 +348,9 @@ class ChessViewModel(
     fun resetPuzzle() {
         val state = _ui.value
         val puzzle = state.puzzle ?: return
+        opponentReplyJob?.cancel()
         val startPos = ChessEngine.parseFen(puzzle.fen)
-        val freshProg = ChessProgress(dateIso = puzzle.dateIso)
+        val freshProg = ChessProgressLogic.resetForBoard(state.progress, puzzle.dateIso)
         val colorName = if (startPos.turn == ChessColor.WHITE) "White" else "Black"
         _ui.value = state.copy(
             progress = freshProg,
@@ -277,7 +368,7 @@ class ChessViewModel(
             feedbackKind = ChessFeedbackKind.INFO,
             isOpponentThinking = false,
         )
-        viewModelScope.launch { repository.saveChessProgress(freshProg) }
+        enqueueSave(freshProg)
     }
 
     private fun attemptPlayerMove(
@@ -300,19 +391,16 @@ class ChessViewModel(
         val isImmediateMate = ChessEngine.isCheckmate(afterPlayer)
 
         if (!isExactMatch && !isImmediateMate) {
-            val nextProg = baseProg.copy(
-                dateIso = puzzle.dateIso,
-                mistakes = baseProg.mistakes + 1,
-            )
+            val nextProg = ChessProgressLogic.recordMistake(baseProg, puzzle.dateIso)
             _ui.value = state.copy(
                 progress = nextProg,
                 selectedSquare = null,
                 legalTargets = emptySet(),
                 lastWrongSquare = move.to,
-                feedback = "\u2717 Wrong (${move.from.toAlgebraic()}\u2192${move.to.toAlgebraic()}) \u2014 try again (Miss #${nextProg.mistakes})",
+                feedback = "\u2717 Miss #${nextProg.mistakes} (${move.from.toAlgebraic()}\u2192${move.to.toAlgebraic()}) \u2014 try again",
                 feedbackKind = ChessFeedbackKind.WRONG,
             )
-            viewModelScope.launch { repository.saveChessProgress(nextProg) }
+            enqueueSave(nextProg)
             return
         }
 
@@ -337,7 +425,7 @@ class ChessViewModel(
                 feedback = solvedBannerText(doneProg),
                 feedbackKind = ChessFeedbackKind.SOLVED,
             )
-            viewModelScope.launch { repository.saveChessProgress(doneProg) }
+            enqueueSave(doneProg)
             return
         }
 
@@ -357,18 +445,27 @@ class ChessViewModel(
             feedbackKind = ChessFeedbackKind.GOOD,
             isOpponentThinking = true,
         )
+        enqueueSave(midProg)
 
-        viewModelScope.launch {
+        opponentReplyJob?.cancel()
+        opponentReplyJob = viewModelScope.launch {
             delay(420L)
+            val currentUi = _ui.value
+            if (currentUi.puzzle?.dateIso != puzzle.dateIso || !currentUi.isOpponentThinking) return@launch
+            val latestProg = currentUi.progress
             val replySan = puzzle.solutionSan.getOrNull(nextIdx)
             val replyMove = replySan?.let { ChessEngine.parseSanMove(afterPlayer, it) }
             if (replyMove != null) {
                 val afterReply = ChessEngine.applyMove(afterPlayer, replyMove)
                 val finalIdx = nextIdx + 1
                 val done = finalIdx >= puzzle.solutionSan.size
-                val updated = midProg.copy(currentMoveIndex = finalIdx, completed = done)
-                val colorName = if (state.playerColor == ChessColor.WHITE) "White" else "Black"
-                _ui.value = _ui.value.copy(
+                val updated = latestProg.copy(
+                    dateIso = puzzle.dateIso,
+                    currentMoveIndex = finalIdx,
+                    completed = done,
+                )
+                val colorName = if (currentUi.playerColor == ChessColor.WHITE) "White" else "Black"
+                _ui.value = currentUi.copy(
                     progress = updated,
                     position = afterReply,
                     lastMoveFrom = replyMove.from,
@@ -381,16 +478,16 @@ class ChessViewModel(
                     feedbackKind = if (done) ChessFeedbackKind.SOLVED else ChessFeedbackKind.INFO,
                     isOpponentThinking = false,
                 )
-                repository.saveChessProgress(updated)
+                saveMutex.withLock { repository.saveChessProgress(updated) }
             } else {
-                val updated = midProg.copy(completed = true)
-                _ui.value = _ui.value.copy(
+                val updated = latestProg.copy(dateIso = puzzle.dateIso, completed = true)
+                _ui.value = currentUi.copy(
                     progress = updated,
                     feedback = solvedBannerText(updated),
                     feedbackKind = ChessFeedbackKind.SOLVED,
                     isOpponentThinking = false,
                 )
-                repository.saveChessProgress(updated)
+                saveMutex.withLock { repository.saveChessProgress(updated) }
             }
         }
     }
@@ -399,8 +496,8 @@ class ChessViewModel(
         val detail = if (prog.mistakes == 0 && prog.hintsUsed == 0) {
             "Perfect!"
         } else {
-            val m = if (prog.mistakes == 1) "1 miss" else "${prog.mistakes} misses"
-            val h = if (prog.hintsUsed == 1) "1 hint" else "${prog.hintsUsed} hints"
+            val m = ChessProgressLogic.formatMisses(prog.mistakes)
+            val h = ChessProgressLogic.formatHints(prog.hintsUsed)
             "$m \u00B7 $h"
         }
         return "\u2605 Puzzle Solved! ($detail)"
@@ -519,7 +616,7 @@ class ChessScreen(
 
                             val rightStat = when {
                                 ui.progress.completed -> "\u2605 Solved"
-                                ui.progress.mistakes > 0 -> "Move ${ui.currentPlayerMoveNumber}/${ui.totalPlayerMoves} \u00B7 ${ui.progress.mistakes}x"
+                                ui.progress.mistakes > 0 -> "Move ${ui.currentPlayerMoveNumber}/${ui.totalPlayerMoves} \u00B7 ${ChessProgressLogic.formatMisses(ui.progress.mistakes)}"
                                 else -> "Move ${ui.currentPlayerMoveNumber}/${ui.totalPlayerMoves}"
                             }
                             Text(
@@ -767,9 +864,11 @@ class ChessScreen(
                                         .weight(1f)
                                         .background(content, RoundedCornerShape(8.dp))
                                         .lightClickable {
-                                            navigateTo(screenFactory = { act ->
-                                                ShareCardScreen(act, ShareScope.CHESS)
-                                            })
+                                            viewModel.flushAndRun {
+                                                navigateTo(screenFactory = { act ->
+                                                    ShareCardScreen(act, ShareScope.CHESS)
+                                                })
+                                            }
                                         }
                                         .padding(vertical = 9.dp),
                                     contentAlignment = Alignment.Center,

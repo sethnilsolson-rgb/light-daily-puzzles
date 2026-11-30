@@ -18,6 +18,8 @@ import com.setholson.dailypuzzles.model.WordleProgress
 import com.thelightphone.sdk.SealedLightContext
 import com.thelightphone.sdk.buildDatabase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -31,6 +33,8 @@ class PuzzleRepository(
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+
+    private val chessSaveMutex = Mutex()
 
     @Volatile
     private var cachedWords5: Set<String>? = null
@@ -147,16 +151,18 @@ class PuzzleRepository(
     }
 
     suspend fun saveChessProgress(progress: ChessProgress) = withContext(Dispatchers.IO) {
-        dao.upsertProgress(
-            PuzzleProgressEntity(
-                progressKey = "${PuzzleType.CHESS.key}_${progress.dateIso}",
-                dateIso = progress.dateIso,
-                puzzleType = PuzzleType.CHESS.key,
-                progressJson = json.encodeToString(progress),
-                completed = progress.completed,
-                updatedAtEpochMs = System.currentTimeMillis(),
-            ),
-        )
+        chessSaveMutex.withLock {
+            dao.upsertProgress(
+                PuzzleProgressEntity(
+                    progressKey = "${PuzzleType.CHESS.key}_${progress.dateIso}",
+                    dateIso = progress.dateIso,
+                    puzzleType = PuzzleType.CHESS.key,
+                    progressJson = json.encodeToString(progress),
+                    completed = progress.completed,
+                    updatedAtEpochMs = System.currentTimeMillis(),
+                ),
+            )
+        }
     }
 
     suspend fun getWordleProgress(dateIso: String): WordleProgress = withContext(Dispatchers.IO) {
@@ -239,7 +245,9 @@ class PuzzleRepository(
                     if (prog.mistakes == 0 && prog.hintsUsed == 0) {
                         append(" \u2605 Perfect")
                     } else {
-                        append(" (${prog.mistakes} miss, ${prog.hintsUsed} hint)")
+                        val m = if (prog.mistakes == 1) "1 miss" else "${prog.mistakes} misses"
+                        val h = if (prog.hintsUsed == 1) "1 hint" else "${prog.hintsUsed} hints"
+                        append(" ($m, $h)")
                     }
                 }
                 sections.add(stats)

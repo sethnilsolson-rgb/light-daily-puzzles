@@ -489,7 +489,11 @@ private fun ChessCardSection(
     progress: ChessProgress,
 ) {
     val perfect = progress.mistakes == 0 && progress.hintsUsed == 0
-    val statusText = if (perfect) "\u2605 Perfect" else "${progress.mistakes} miss \u00B7 ${progress.hintsUsed} hint"
+    val statusText = if (perfect) {
+        "\u2605 Perfect"
+    } else {
+        "${ChessProgressLogic.formatMisses(progress.mistakes)} \u00B7 ${ChessProgressLogic.formatHints(progress.hintsUsed)}"
+    }
 
     Row(
         modifier = Modifier
