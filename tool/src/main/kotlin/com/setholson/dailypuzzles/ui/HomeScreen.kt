@@ -1,7 +1,6 @@
 package com.setholson.dailypuzzles.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,17 +10,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewModelScope
 import com.setholson.dailypuzzles.data.FermiScoring
 import com.setholson.dailypuzzles.data.PuzzleRepository
@@ -33,11 +30,11 @@ import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
 import com.thelightphone.sdk.ui.LightBarButton
 import com.thelightphone.sdk.ui.LightIcons
-import com.thelightphone.sdk.ui.LightScrollView
+import com.thelightphone.sdk.ui.LightText
+import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightTheme
 import com.thelightphone.sdk.ui.LightThemeController
 import com.thelightphone.sdk.ui.LightThemeTokens
-import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
@@ -119,6 +116,7 @@ class HomeScreen(
         LightTheme(colors = themeColors) {
             val content = LightThemeTokens.colors.content
             val bg = LightThemeTokens.colors.background
+            val dividerColor = content.copy(alpha = 0.16f)
             val sidePad = 1.5f.gridUnitsAsDp()
 
             Box(
@@ -137,237 +135,207 @@ class HomeScreen(
                                 navigateTo(screenFactory = { act -> SettingsScreen(act) })
                             },
                         ),
-                        modifier = Modifier.padding(bottom = 0.25f.gridUnitsAsDp()),
+                        modifier = Modifier.padding(bottom = 2.dp),
                     )
 
-                    LightScrollView(
+                    // Single-screen, zero-scroll clean-line Home
+                    Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .padding(start = sidePad),
+                            .padding(horizontal = sidePad),
                     ) {
-                        Column(
+                        // Quiet single-line date & progress header
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(end = sidePad, top = 6.dp, bottom = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                .padding(top = 4.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            // Today's Date & Calm Progress Header
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                            LightText(
+                                text = state.todayPretty.ifBlank { "Today" },
+                                variant = LightTextVariant.Superfine,
+                                lighten = true,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            LightText(
+                                text = "${state.completedCount} / 4 done",
+                                variant = LightTextVariant.Superfine,
+                                lighten = true,
+                                maxLines = 1,
+                            )
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+
+                        if (state.isLoading) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    text = state.todayPretty.ifBlank { "Today" },
-                                    color = content,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = "${state.completedCount} / 4 done",
-                                    color = content.copy(alpha = 0.72f),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
+                                LightText(
+                                    text = "Preparing today\u2019s puzzles\u2026",
+                                    variant = LightTextVariant.Paragraph,
+                                    lighten = true,
                                 )
                             }
+                        } else if (state.lockStatus.isLocked) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                LightText(
+                                    text = "Puzzles Locked",
+                                    variant = LightTextVariant.Subheading,
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                LightText(
+                                    text = state.lockStatus.reason,
+                                    variant = LightTextVariant.Detail,
+                                    lighten = true,
+                                )
+                                Spacer(modifier = Modifier.height(20.dp))
+                                HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+                                PuzzleHomeRow(
+                                    title = "Lockout Settings",
+                                    subtitle = null,
+                                    trailing = "\u2192",
+                                    completed = false,
+                                    onClick = {
+                                        navigateTo(screenFactory = { act -> SettingsScreen(act) })
+                                    },
+                                    modifier = Modifier.height(56.dp),
+                                )
+                                HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+                            }
+                        } else {
+                            // 1. Daily Word
+                            val wp = state.wordlePuzzle
+                            val wProg = state.wordleProgress
+                            val wordleDone = wProg?.completed == true
+                            val wordSubtitle = when {
+                                wp == null -> "Loading\u2026"
+                                wordleDone && wProg.won -> "Solved in ${wProg.guesses.size}/6"
+                                wordleDone -> "Finished (X/6)"
+                                (wProg?.guesses?.size ?: 0) > 0 -> "${wProg!!.guesses.size}/6 guesses"
+                                else -> "5-letter daily word"
+                            }
+                            PuzzleHomeRow(
+                                title = "Daily Word",
+                                subtitle = wordSubtitle,
+                                trailing = if (wordleDone) "Done" else "\u2192",
+                                completed = wordleDone,
+                                onClick = {
+                                    navigateTo(screenFactory = { act -> WordleScreen(act) })
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
 
-                            Text(
-                                text = "Today\u2019s puzzles only \u2014 offline, no archives, no endless scroll.",
-                                color = content.copy(alpha = 0.58f),
-                                fontSize = 12.sp,
+                            // 2. Daily Fermi
+                            val fp = state.fermiPuzzle
+                            val fProg = state.fermiProgress
+                            val fermiDone = fProg?.completed == true
+                            val fermiSubtitle = when {
+                                fp == null -> "Loading\u2026"
+                                fermiDone && fProg.records.isNotEmpty() -> {
+                                    val avg = FermiScoring.formatMultiple(FermiScoring.geometricMean(fProg.records))
+                                    "$avg average"
+                                }
+                                (fProg?.records?.size ?: 0) > 0 -> {
+                                    "${fProg!!.records.size} / ${fp.questions.size} answered"
+                                }
+                                else -> "${fp.questions.size} estimation questions"
+                            }
+                            PuzzleHomeRow(
+                                title = "Daily Fermi",
+                                subtitle = fermiSubtitle,
+                                trailing = if (fermiDone) "Done" else "\u2192",
+                                completed = fermiDone,
+                                onClick = {
+                                    navigateTo(screenFactory = { act -> FermiScreen(act) })
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+
+                            // 3. Daily Chess
+                            val cp = state.chessPuzzle
+                            val cProg = state.chessProgress
+                            val chessDone = cProg?.completed == true
+                            val chessSubtitle = when {
+                                cp == null -> "Loading\u2026"
+                                chessDone && cProg.mistakes == 0 && cProg.hintsUsed == 0 -> "${cp.title} \u00B7 \u2605"
+                                chessDone -> cp.title
+                                (cProg?.currentMoveIndex ?: 0) > 0 -> "${cp.title} \u00B7 In progress"
+                                else -> cp.title
+                            }
+                            PuzzleHomeRow(
+                                title = "Daily Chess",
+                                subtitle = chessSubtitle,
+                                trailing = if (chessDone) "Done" else "\u2192",
+                                completed = chessDone,
+                                onClick = {
+                                    navigateTo(screenFactory = { act -> ChessScreen(act) })
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+
+                            // 4. Daily Crossword
+                            val cw = state.crosswordPuzzle
+                            val cwProg = state.crosswordProgress
+                            val cwDone = cwProg?.completed == true
+                            val totalCells = cw?.grid?.sumOf { row -> row.count { it != '#' } } ?: 1
+                            val filledCells = cwProg?.entries?.count { it.value.isNotBlank() } ?: 0
+                            val cwSubtitle = when {
+                                cw == null -> "Loading\u2026"
+                                cwDone -> {
+                                    val mins = cwProg.elapsedSeconds / 60
+                                    val secs = cwProg.elapsedSeconds % 60
+                                    String.format(Locale.US, "Solved in %d:%02d", mins, secs)
+                                }
+                                filledCells > 0 -> "$filledCells / $totalCells letters"
+                                else -> "9\u00D79 Medium"
+                            }
+                            PuzzleHomeRow(
+                                title = "Daily Crossword",
+                                subtitle = cwSubtitle,
+                                trailing = if (cwDone) "Done" else "\u2192",
+                                completed = cwDone,
+                                onClick = {
+                                    navigateTo(screenFactory = { act -> CrosswordScreen(act) })
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+
+                            // 5. Share Card (steady bottom row)
+                            val canShare = state.completedCount > 0
+                            PuzzleHomeRow(
+                                title = "Share Card",
+                                subtitle = if (state.allCompleted) "All 4 done today" else null,
+                                trailing = if (canShare) "${state.completedCount} / 4 \u2192" else "None yet",
+                                completed = false,
+                                muted = !canShare,
+                                onClick = {
+                                    if (canShare) {
+                                        navigateTo(screenFactory = { act ->
+                                            ShareCardScreen(act, ShareScope.ALL)
+                                        })
+                                    }
+                                },
+                                modifier = Modifier.weight(0.9f),
                             )
 
-                            if (state.isLoading) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .border(1.dp, content.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
-                                        .padding(18.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "Preparing today\u2019s puzzles\u2026",
-                                        color = content.copy(alpha = 0.75f),
-                                        fontSize = 14.sp,
-                                    )
-                                }
-                            } else if (state.lockStatus.isLocked) {
-                                // Calm Lockout Card
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .border(1.5.dp, content.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
-                                        .padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = "Puzzles Locked",
-                                        color = content,
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(
-                                        text = state.lockStatus.reason,
-                                        color = content.copy(alpha = 0.78f),
-                                        fontSize = 14.sp,
-                                        lineHeight = 20.sp,
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .border(1.dp, content.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                                            .lightClickable {
-                                                navigateTo(screenFactory = { act -> SettingsScreen(act) })
-                                            }
-                                            .padding(vertical = 10.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = "Lockout Settings",
-                                            color = content,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                    }
-                                }
-                            } else {
-                                // 1. Daily Word (5-letter word deduction)
-                                val wp = state.wordlePuzzle
-                                val wProg = state.wordleProgress
-                                val wordSubtitle = when {
-                                    wp == null -> "Loading..."
-                                    wProg?.completed == true && wProg.won -> "Solved in ${wProg.guesses.size}/6"
-                                    wProg?.completed == true -> "Finished (X/6)"
-                                    (wProg?.guesses?.size ?: 0) > 0 -> "${wProg!!.guesses.size}/6 guesses used"
-                                    else -> "5-letter daily word"
-                                }
-                                PuzzleHomeCard(
-                                    title = "Daily Word",
-                                    badge = if (wp != null) "#${wp.puzzleNumber}" else "",
-                                    subtitle = wordSubtitle,
-                                    completed = wProg?.completed == true,
-                                    onClick = {
-                                        navigateTo(screenFactory = { act -> WordleScreen(act) })
-                                    },
-                                )
-
-                                // 2. Daily Fermi (3 daily estimation questions)
-                                val fp = state.fermiPuzzle
-                                val fProg = state.fermiProgress
-                                val fermiSubtitle = when {
-                                    fp == null -> "Loading..."
-                                    fProg?.completed == true && fProg.records.isNotEmpty() -> {
-                                        val avg = FermiScoring.formatMultiple(FermiScoring.geometricMean(fProg.records))
-                                        "Completed \u00B7 $avg average"
-                                    }
-                                    (fProg?.records?.size ?: 0) > 0 -> {
-                                        "${fProg!!.records.size} / ${fp.questions.size} answered"
-                                    }
-                                    else -> "${fp.questions.size} daily estimation questions"
-                                }
-                                PuzzleHomeCard(
-                                    title = "Daily Fermi",
-                                    badge = if (fp != null) "#${fp.puzzleNumber}" else "",
-                                    subtitle = fermiSubtitle,
-                                    completed = fProg?.completed == true,
-                                    onClick = {
-                                        navigateTo(screenFactory = { act -> FermiScreen(act) })
-                                    },
-                                )
-
-                                // 3. Daily Chess (classic tactical puzzle)
-                                val cp = state.chessPuzzle
-                                val cProg = state.chessProgress
-                                val chessSubtitle = when {
-                                    cp == null -> "Loading..."
-                                    cProg?.completed == true -> {
-                                        if (cProg.mistakes == 0 && cProg.hintsUsed == 0) {
-                                            "${cp.title} \u00B7 Solved \u2605"
-                                        } else {
-                                            "${cp.title} \u00B7 Solved"
-                                        }
-                                    }
-                                    (cProg?.currentMoveIndex ?: 0) > 0 -> "${cp.title} \u00B7 In progress"
-                                    else -> cp.title
-                                }
-                                PuzzleHomeCard(
-                                    title = "Daily Chess",
-                                    badge = if (cp != null) "#${cp.puzzleNumber}" else "",
-                                    subtitle = chessSubtitle,
-                                    completed = cProg?.completed == true,
-                                    onClick = {
-                                        navigateTo(screenFactory = { act -> ChessScreen(act) })
-                                    },
-                                )
-
-                                // 4. Daily Crossword (9x9 Medium)
-                                val cw = state.crosswordPuzzle
-                                val cwProg = state.crosswordProgress
-                                val totalCells = cw?.grid?.sumOf { row -> row.count { it != '#' } } ?: 1
-                                val filledCells = cwProg?.entries?.count { it.value.isNotBlank() } ?: 0
-                                val cwSubtitle = when {
-                                    cw == null -> "Loading..."
-                                    cwProg?.completed == true -> {
-                                        val mins = cwProg.elapsedSeconds / 60
-                                        val secs = cwProg.elapsedSeconds % 60
-                                        String.format(Locale.US, "Solved in %d:%02d", mins, secs)
-                                    }
-                                    filledCells > 0 -> "$filledCells / $totalCells letters filled"
-                                    else -> "${cw.across.size + cw.down.size} clues \u00B7 9\u00D79 Medium"
-                                }
-                                PuzzleHomeCard(
-                                    title = "Daily Crossword",
-                                    badge = if (cw != null) "9\u00D79 #${cw.id}" else "9\u00D79",
-                                    subtitle = cwSubtitle,
-                                    completed = cwProg?.completed == true,
-                                    onClick = {
-                                        navigateTo(screenFactory = { act -> CrosswordScreen(act) })
-                                    },
-                                )
-
-                                // All done message
-                                if (state.allCompleted) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .border(1.dp, content.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                                            .padding(14.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = "All 4 puzzles done for today. Fresh set tomorrow.",
-                                            color = content,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                    }
-                                }
-                            }
-
-                            // 1-Tap Combined Share Card for all completed puzzles
-                            if (!state.isLoading && state.completedCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(content, RoundedCornerShape(10.dp))
-                                        .lightClickable {
-                                            navigateTo(screenFactory = { act ->
-                                                ShareCardScreen(act, ShareScope.ALL)
-                                            })
-                                        }
-                                        .padding(vertical = 12.dp, horizontal = 14.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "Open Today\u2019s Share Card (${state.completedCount})",
-                                        color = bg,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            }
+                            Spacer(modifier = Modifier.height(4.dp))
                         }
                     }
                 }
@@ -377,78 +345,52 @@ class HomeScreen(
 }
 
 @Composable
-private fun PuzzleHomeCard(
+private fun PuzzleHomeRow(
     title: String,
-    badge: String,
-    subtitle: String,
+    subtitle: String?,
+    trailing: String?,
     completed: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    muted: Boolean = false,
 ) {
-    val content = LightThemeTokens.colors.content
-    val bg = LightThemeTokens.colors.background
-    val borderAlpha = if (completed) 0.45f else 0.78f
-
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .border(
-                width = if (completed) 1.dp else 1.5.dp,
-                color = content.copy(alpha = borderAlpha),
-                shape = RoundedCornerShape(12.dp),
-            )
-            .lightClickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .lightClickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.Center,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = title,
-                    color = content,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                if (badge.isNotBlank()) {
-                    Text(
-                        text = badge,
-                        color = content.copy(alpha = 0.62f),
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Text(
-                text = subtitle,
-                color = content.copy(alpha = if (completed) 0.85f else 0.7f),
-                fontSize = 13.sp,
+            LightText(
+                text = title,
+                variant = LightTextVariant.Paragraph,
+                lighten = muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-
-        Box(
-            modifier = Modifier
-                .background(
-                    if (completed) content else bg,
-                    RoundedCornerShape(6.dp),
+            if (!subtitle.isNullOrBlank()) {
+                LightText(
+                    text = subtitle,
+                    variant = LightTextVariant.Superfine,
+                    lighten = true,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 1.dp),
                 )
-                .border(1.dp, content.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = if (completed) "Done" else "Play",
-                color = if (completed) bg else content,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
+            }
+        }
+        if (!trailing.isNullOrBlank()) {
+            Spacer(modifier = Modifier.width(10.dp))
+            LightText(
+                text = trailing,
+                variant = LightTextVariant.Superfine,
+                lighten = !completed,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
