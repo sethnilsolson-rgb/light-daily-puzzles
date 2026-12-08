@@ -135,7 +135,7 @@ class HomeScreen(
         val state by viewModel.state.collectAsState()
         val isForeground by isForegroundFlow.collectAsState()
 
-        var wheelModeActive by remember { mutableStateOf(false) }
+        val wheelModeActive by WheelModeSession.active.collectAsState()
         var wheelIndex by remember { mutableIntStateOf(0) }
 
         LaunchedEffect(wheelModeActive) {
@@ -164,14 +164,16 @@ class HomeScreen(
         }
 
         fun activateWheelItem(item: WheelDialItem) {
-            wheelModeActive = false
             when (item.id) {
                 "wordle" -> navigateTo(screenFactory = { act -> WordleScreen(act) })
                 "fermi" -> navigateTo(screenFactory = { act -> FermiScreen(act) })
                 "chess" -> navigateTo(screenFactory = { act -> ChessScreen(act) })
                 "crossword" -> navigateTo(screenFactory = { act -> CrosswordScreen(act) })
                 "share" -> navigateTo(screenFactory = { act -> ShareCardScreen(act, ShareScope.ALL) })
-                "settings" -> navigateTo(screenFactory = { act -> SettingsScreen(act) })
+                "settings" -> {
+                    WheelModeSession.set(false)
+                    navigateTo(screenFactory = { act -> SettingsScreen(act) })
+                }
             }
         }
 
@@ -193,14 +195,11 @@ class HomeScreen(
                 }
             },
             onDoubleClick = {
-                if (wheelModeActive) wheelModeActive = false
-            },
-            onTripleClick = {
                 if (wheelModeActive) {
-                    wheelModeActive = false
+                    WheelModeSession.set(false)
                 } else {
                     wheelIndex = 0
-                    wheelModeActive = true
+                    WheelModeSession.set(true)
                 }
             },
         )
@@ -435,13 +434,13 @@ class HomeScreen(
                 if (wheelModeActive) {
                     WheelModeScaffold(
                         title = "Daily Puzzles",
-                        stepHint = "${state.todayPretty.ifBlank { "TODAY" }.uppercase()} · ${state.completedCount}/4 DONE",
+                        stepHint = "${state.todayPretty.ifBlank { "TODAY" }.uppercase()} · 2× TO EXIT",
                         items = wheelItems,
                         selectedIndex = wheelIndex,
                         onSelectIndex = { wheelIndex = it },
                         onActivate = { activateWheelItem(it) },
-                        onBack = { wheelModeActive = false },
-                        onExit = { wheelModeActive = false },
+                        onBack = { WheelModeSession.set(false) },
+                        onExit = { WheelModeSession.set(false) },
                     )
                 }
             }

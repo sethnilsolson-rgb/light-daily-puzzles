@@ -222,10 +222,9 @@ class PuzzlesTest {
     }
 
     @Test
-    fun wheelMultiClickClassifier_triggersTripleClickImmediately() {
+    fun wheelMultiClickClassifier_triggersDoubleClickImmediately() {
         val classifier = com.setholson.dailypuzzles.ui.WheelMultiClickClassifier()
         assertTrue(classifier.onPress(1000L) is com.setholson.dailypuzzles.ui.WheelPressDecision.ScheduleSingle)
-        assertTrue(classifier.onPress(1140L) is com.setholson.dailypuzzles.ui.WheelPressDecision.ScheduleDouble)
-        assertTrue(classifier.onPress(1250L) is com.setholson.dailypuzzles.ui.WheelPressDecision.TriggerTripleNow)
+        assertTrue(classifier.onPress(1140L) is com.setholson.dailypuzzles.ui.WheelPressDecision.TriggerDoubleNow)
     }
 }

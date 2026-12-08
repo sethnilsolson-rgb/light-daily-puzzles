@@ -1,5 +1,6 @@
 package com.setholson.dailypuzzles.ui
 
+import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -17,9 +18,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -162,6 +166,22 @@ class WordleScreen(
 
     private val repository by lazy { PuzzleRepository.getInstance(lightContext) }
     private val isForegroundFlow = MutableStateFlow(true)
+    private val wheelBridge = WheelHardwareBridge()
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (wheelBridge.onKeyDown(keyCode, event)) return true
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyMultiple(keyCode: Int, repeatCount: Int, event: KeyEvent): Boolean {
+        if (wheelBridge.onKeyMultiple(keyCode, repeatCount)) return true
+        return super.onKeyMultiple(keyCode, repeatCount, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (wheelBridge.onKeyUp(keyCode)) return true
+        return super.onKeyUp(keyCode, event)
+    }
 
     override val viewModelClass: Class<WordleViewModel>
         get() = WordleViewModel::class.java
@@ -188,6 +208,43 @@ class WordleScreen(
         val themeColors by LightThemeController.colors.collectAsState()
         val ui by viewModel.ui.collectAsState()
         val isForeground by isForegroundFlow.collectAsState()
+        val wheelModeActive by WheelModeSession.active.collectAsState()
+        val wheelTokens = remember {
+            ('A'..'Z').map { it.toString() } + listOf("ENTER", "⌫", "‹ BACK")
+        }
+        var wheelIdx by remember { mutableIntStateOf(0) }
+
+        LaunchedEffect(wheelModeActive) {
+            wheelBridge.captureTurns = wheelModeActive
+        }
+
+        WheelGestureEffect(
+            bridge = wheelBridge,
+            onTurnUp = {
+                if (!wheelModeActive || ui.progress.completed) return@WheelGestureEffect
+                wheelIdx = (wheelIdx - 1 + wheelTokens.size) % wheelTokens.size
+            },
+            onTurnDown = {
+                if (!wheelModeActive || ui.progress.completed) return@WheelGestureEffect
+                wheelIdx = (wheelIdx + 1) % wheelTokens.size
+            },
+            onSingleClick = {
+                if (!wheelModeActive) return@WheelGestureEffect
+                if (ui.progress.completed) {
+                    goBack()
+                } else {
+                    when (val tok = wheelTokens[wheelIdx]) {
+                        "ENTER" -> viewModel.onEnter()
+                        "⌫" -> viewModel.onBackspace()
+                        "‹ BACK" -> goBack()
+                        else -> viewModel.onLetter(tok.first())
+                    }
+                }
+            },
+            onDoubleClick = {
+                WheelModeSession.toggle()
+            },
+        )
 
         LightTheme(colors = themeColors) {
             val content = LightThemeTokens.colors.content
@@ -328,6 +385,32 @@ class WordleScreen(
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                         } else {
+                            if (wheelModeActive) {
+                                val prevTok = wheelTokens[(wheelIdx - 1 + wheelTokens.size) % wheelTokens.size]
+                                val curTok = wheelTokens[wheelIdx]
+                                val nextTok = wheelTokens[(wheelIdx + 1) % wheelTokens.size]
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                                        .background(content, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "$prevTok  [ $curTok ]  $nextTok",
+                                        color = bg,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = "1× Type · 2× Exit",
+                                        color = bg.copy(alpha = 0.8f),
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
                             // Built-in Compact OLED QWERTY Keyboard
                             WordleKeyboard(
                                 keyStates = keyStates,

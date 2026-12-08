@@ -1,5 +1,6 @@
 package com.setholson.dailypuzzles.ui
 
+import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -14,8 +15,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -223,11 +228,23 @@ class FermiViewModel(
         )
     }
 
+    fun setDirectEstimate(value: String) {
+        val s = _ui.value
+        _ui.value = s.copy(inputText = value, showScratchCalc = false, errorText = "")
+    }
+
     fun buildShareText(): String {
         val puzzle = _ui.value.puzzle ?: return ""
         return FermiScoring.buildShareText(puzzle, _ui.value.progress)
     }
 }
+
+private val FERMI_WHEEL_PRESETS = listOf(
+    "1", "2", "5", "10", "20", "50", "100", "200", "500",
+    "1K", "2K", "5K", "10K", "20K", "50K", "100K", "200K", "500K",
+    "1M", "2M", "5M", "10M", "20M", "50M", "100M", "200M", "500M",
+    "1B", "2B", "5B", "10B", "50B", "100B", "500B", "1000B",
+)
 
 class FermiScreen(
     private val sealedActivity: SealedLightActivity,
@@ -235,6 +252,22 @@ class FermiScreen(
 
     private val repository by lazy { PuzzleRepository.getInstance(lightContext) }
     private val isForegroundFlow = MutableStateFlow(true)
+    private val wheelBridge = WheelHardwareBridge()
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (wheelBridge.onKeyDown(keyCode, event)) return true
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyMultiple(keyCode: Int, repeatCount: Int, event: KeyEvent): Boolean {
+        if (wheelBridge.onKeyMultiple(keyCode, repeatCount)) return true
+        return super.onKeyMultiple(keyCode, repeatCount, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (wheelBridge.onKeyUp(keyCode)) return true
+        return super.onKeyUp(keyCode, event)
+    }
 
     override val viewModelClass: Class<FermiViewModel>
         get() = FermiViewModel::class.java
@@ -261,6 +294,49 @@ class FermiScreen(
         val themeColors by LightThemeController.colors.collectAsState()
         val ui by viewModel.ui.collectAsState()
         val isForeground by isForegroundFlow.collectAsState()
+        val wheelModeActive by WheelModeSession.active.collectAsState()
+        var wheelPresetIdx by remember(ui.activeIndex) { mutableIntStateOf(9) } // 1K
+
+        LaunchedEffect(wheelModeActive) {
+            wheelBridge.captureTurns = wheelModeActive
+        }
+
+        WheelGestureEffect(
+            bridge = wheelBridge,
+            onTurnUp = {
+                if (!wheelModeActive || ui.showingReveal || ui.progress.completed) return@WheelGestureEffect
+                wheelPresetIdx = (wheelPresetIdx + 1).coerceAtMost(FERMI_WHEEL_PRESETS.lastIndex)
+                viewModel.setDirectEstimate(FERMI_WHEEL_PRESETS[wheelPresetIdx])
+            },
+            onTurnDown = {
+                if (!wheelModeActive || ui.showingReveal || ui.progress.completed) return@WheelGestureEffect
+                wheelPresetIdx = (wheelPresetIdx - 1).coerceAtLeast(0)
+                viewModel.setDirectEstimate(FERMI_WHEEL_PRESETS[wheelPresetIdx])
+            },
+            onSingleClick = {
+                if (!wheelModeActive) return@WheelGestureEffect
+                when {
+                    ui.showingReveal -> {
+                        val puzzle = ui.puzzle
+                        if (puzzle != null && ui.activeIndex < puzzle.questions.lastIndex) {
+                            viewModel.nextQuestion()
+                        } else {
+                            goBack()
+                        }
+                    }
+                    ui.progress.completed -> goBack()
+                    else -> {
+                        if (ui.inputText.isBlank()) {
+                            viewModel.setDirectEstimate(FERMI_WHEEL_PRESETS[wheelPresetIdx])
+                        }
+                        viewModel.submitGuess()
+                    }
+                }
+            },
+            onDoubleClick = {
+                WheelModeSession.toggle()
+            },
+        )
 
         LightTheme(colors = themeColors) {
             val content = LightThemeTokens.colors.content
@@ -646,9 +722,15 @@ class FermiScreen(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
-                                            text = if (ui.showScratchCalc) "Use Result as Estimate" else "Lock In Estimate",
+                                            text = if (wheelModeActive && !ui.showScratchCalc) {
+                                                "WHEEL · Turn: Scale · 1×: Lock In · 2×: Exit"
+                                            } else if (ui.showScratchCalc) {
+                                                "Use Result as Estimate"
+                                            } else {
+                                                "Lock In Estimate"
+                                            },
                                             color = bg,
-                                            fontSize = 14.sp,
+                                            fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
                                         )
                                     }
