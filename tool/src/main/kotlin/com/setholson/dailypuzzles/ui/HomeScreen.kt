@@ -1,5 +1,6 @@
 package com.setholson.dailypuzzles.ui
 
+import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,8 +14,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,6 +92,22 @@ class HomeScreen(
 
     private val repository by lazy { PuzzleRepository.getInstance(lightContext) }
     private val isForegroundFlow = MutableStateFlow(true)
+    private val wheelBridge = WheelHardwareBridge()
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (wheelBridge.onKeyDown(keyCode, event)) return true
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyMultiple(keyCode: Int, repeatCount: Int, event: KeyEvent): Boolean {
+        if (wheelBridge.onKeyMultiple(keyCode, repeatCount)) return true
+        return super.onKeyMultiple(keyCode, repeatCount, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (wheelBridge.onKeyUp(keyCode)) return true
+        return super.onKeyUp(keyCode, event)
+    }
 
     override val viewModelClass: Class<HomeViewModel>
         get() = HomeViewModel::class.java
@@ -112,6 +134,76 @@ class HomeScreen(
         val themeColors by LightThemeController.colors.collectAsState()
         val state by viewModel.state.collectAsState()
         val isForeground by isForegroundFlow.collectAsState()
+
+        var wheelModeActive by remember { mutableStateOf(false) }
+        var wheelIndex by remember { mutableIntStateOf(0) }
+
+        LaunchedEffect(wheelModeActive) {
+            wheelBridge.captureTurns = wheelModeActive
+        }
+
+        val wheelItems = remember(state) {
+            buildList {
+                if (state.lockStatus.isLocked) {
+                    add(WheelDialItem("settings", "Lockout Settings", state.lockStatus.reason, "→"))
+                } else {
+                    val wDone = state.wordleProgress?.completed == true
+                    val fDone = state.fermiProgress?.completed == true
+                    val cDone = state.chessProgress?.completed == true
+                    val cwDone = state.crosswordProgress?.completed == true
+                    add(WheelDialItem("wordle", "Daily Word", if (wDone) "Completed today" else "5-letter daily word", if (wDone) "Done" else "→"))
+                    add(WheelDialItem("fermi", "Daily Fermi", if (fDone) "Completed today" else "Order-of-magnitude estimation", if (fDone) "Done" else "→"))
+                    add(WheelDialItem("chess", "Daily Chess", state.chessPuzzle?.title ?: "Tactical puzzle", if (cDone) "Done" else "→"))
+                    add(WheelDialItem("crossword", "Daily Crossword", if (cwDone) "Completed today" else "9×9 offline crossword", if (cwDone) "Done" else "→"))
+                    if (state.completedCount > 0) {
+                        add(WheelDialItem("share", "Share Card", "${state.completedCount} / 4 puzzles completed", "→"))
+                    }
+                    add(WheelDialItem("settings", "Settings & Lockout", "Theme & puzzle schedule", "→"))
+                }
+            }
+        }
+
+        fun activateWheelItem(item: WheelDialItem) {
+            wheelModeActive = false
+            when (item.id) {
+                "wordle" -> navigateTo(screenFactory = { act -> WordleScreen(act) })
+                "fermi" -> navigateTo(screenFactory = { act -> FermiScreen(act) })
+                "chess" -> navigateTo(screenFactory = { act -> ChessScreen(act) })
+                "crossword" -> navigateTo(screenFactory = { act -> CrosswordScreen(act) })
+                "share" -> navigateTo(screenFactory = { act -> ShareCardScreen(act, ShareScope.ALL) })
+                "settings" -> navigateTo(screenFactory = { act -> SettingsScreen(act) })
+            }
+        }
+
+        WheelGestureEffect(
+            bridge = wheelBridge,
+            onTurnUp = {
+                if (wheelModeActive && wheelItems.isNotEmpty()) {
+                    wheelIndex = (wheelIndex - 1).coerceAtLeast(0)
+                }
+            },
+            onTurnDown = {
+                if (wheelModeActive && wheelItems.isNotEmpty()) {
+                    wheelIndex = (wheelIndex + 1).coerceAtMost(wheelItems.lastIndex)
+                }
+            },
+            onSingleClick = {
+                if (wheelModeActive && wheelItems.isNotEmpty()) {
+                    activateWheelItem(wheelItems[wheelIndex.coerceIn(0, wheelItems.lastIndex)])
+                }
+            },
+            onDoubleClick = {
+                if (wheelModeActive) wheelModeActive = false
+            },
+            onTripleClick = {
+                if (wheelModeActive) {
+                    wheelModeActive = false
+                } else {
+                    wheelIndex = 0
+                    wheelModeActive = true
+                }
+            },
+        )
 
         LightTheme(colors = themeColors) {
             val content = LightThemeTokens.colors.content
@@ -338,6 +430,19 @@ class HomeScreen(
                             Spacer(modifier = Modifier.height(4.dp))
                         }
                     }
+                }
+
+                if (wheelModeActive) {
+                    WheelModeScaffold(
+                        title = "Daily Puzzles",
+                        stepHint = "${state.todayPretty.ifBlank { "TODAY" }.uppercase()} · ${state.completedCount}/4 DONE",
+                        items = wheelItems,
+                        selectedIndex = wheelIndex,
+                        onSelectIndex = { wheelIndex = it },
+                        onActivate = { activateWheelItem(it) },
+                        onBack = { wheelModeActive = false },
+                        onExit = { wheelModeActive = false },
+                    )
                 }
             }
         }
